@@ -22,6 +22,28 @@ Note that when increasing physical distance between the ESPs, it'll take up to 3
 5. Flash the ESP-side application onto two ESP-32C3's: `cd esp-side/generic-eval && idf.py flash --port /dev/ttyYOUR_FIRST_ESP_UART && idf.py flash --port /dev/ttyYOUR_SECOND_ESP_UART`
 6. Run host-side live demo application: `cd host-side && python3 livedemo.py /dev/ttyYOUR_FIRST_ESP_UART /dev/ttyYOUR_SECOND_ESP_UART`
 
+### Live demo visualizing unfiltered data on ESP32-S3 (experimental)
+
+If you have two ESP32-S3 boards instead of ESP32-C3 boards, you can also try the above demo. For steps 2 and 4, use a separate installation of ESP IDF v6.1.1 instead of the one in `idf/`. `libopenrtt` relies on internals of the WiFi driver which can change between versions of ESP IDF.
+
+5. Connect both ESPs via their USB Serial/JTAG ports. From `esp-side/generic-eval`, run the following once for each ESP, replacing `/dev/ttyYOUR_ESP_UART` accordingly. This way, you won't overwrite the `sdkconfig` for the ESP32-C3.
+
+   ```sh
+   idf.py -B build/s3 -DIDF_TARGET=esp32s3 -DSDKCONFIG=build/s3/sdkconfig \
+       -DSDKCONFIG_DEFAULTS=sdkconfig.defaults.esp32s3 -p /dev/ttyYOUR_ESP_UART flash
+   ```
+
+6. Run the host-side live demo application just as above.
+
+### Some notes on using `libopenrtt` on the ESP32-S3
+
+- Register your callbacks after `esp_wifi_start()`. Before stopping WiFi, call `set_rx_cb(NULL)` and `set_tx_cb(NULL)`. Don't change callbacks from multiple tasks at once. Note that a callback might still be running when you unregister it.
+- The WiFi driver calls your callbacks directly, so don't spend too much time in them. If you need the frame later on, copy it before returning.
+- Leave CSI disabled, as enabling it changes the layout of the receive buffer. Use OFDM (tested at 6 Mbit/s on a 20 MHz channel).
+- On the ESP32-S3, `ppTask` calls `lmacProcessTxComplete` directly, hence the use of `--wrap` when linking. Currently, the TX callback only gets called for single successful transmissions on queue 0, slot 0, and only if the frame fits in a single descriptor. The length passed to it includes the MAC header, but not the FCS.
+- For TX, we use the timing correction of an FTM responder. This depends on both the width of the frame and the width of the channel. For example, sending a 20 MHz frame on a 40 MHz channel isn't the same as sending it on a 20 MHz channel. Matching FTM timestamps doesn't tell us how accurate the distances computed using other types of frames are.
+- Note that the 32-bit microsecond counter wraps around after about 72 minutes.
+
 ## Description of files / folders
 
 - `esp_side`: Flashable ESP32-C3 applications and supporting libraries.
