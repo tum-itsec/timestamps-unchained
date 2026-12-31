@@ -9,8 +9,13 @@
 #include "esp_wifi.h"
 #include "esp_random.h"
 #include "aes/esp_aes_gcm.h"
+#include "esp_idf_version.h"
+#if ESP_IDF_VERSION_MAJOR >= 6
+#include "psa/crypto.h"
+#else
 // just for MBEDTLS_GCM_{DE,EN}CRYPT - I think that's an oversight in the ESP library.
 #include "mbedtls/gcm.h"
+#endif
 
 // 1: use data frames
 // 0: use action frames
@@ -149,9 +154,11 @@ uint8_t const npp_frame_header[] = {
 uint8_t mac_to_party_id(uint8_t *mac);
 
 void npp_tx_cb(uint64_t tx_ts, uint8_t *payload, uint16_t payload_len) {
+#if CONFIG_IDF_TARGET_ESP32C3
 	// payload_len seems to always be miscounting by 20 bytes
 	// TODO why!?
 	payload_len += 20;
+#endif
 
 	// check if payload is long enough to contain at least fixed-length part of enc_blob_t
 	if(payload_len < sizeof(npp_frame_header) + sizeof(enc_blob_t))
@@ -236,7 +243,12 @@ void npp_init(size_t peer_count, uint8_t party_id, const unsigned char *key, uns
 	npp_state = malloc(sizeof(struct npp_state));
 
 	esp_aes_gcm_init(&npp_state->ctx);
+#if ESP_IDF_VERSION_MAJOR >= 6
+	// ESP IDF 6.1.1 ignores the cipher argument. Its PSA driver passes 2.
+	abort_if(esp_aes_gcm_setkey(&npp_state->ctx, 2, key, keybits));
+#else
 	abort_if(esp_aes_gcm_setkey(&npp_state->ctx, MBEDTLS_CIPHER_ID_AES, key, keybits));
+#endif
 	npp_state->iv.msg_id.lower = 0;
 	npp_state->iv.msg_id.upper = 0;
 	npp_state->iv.party_id = party_id;
@@ -302,7 +314,11 @@ void npp_handle_rx(ts_t ts, uint8_t party_id, uint8_t *payload, uint16_t payload
 		enc_blob->data, (unsigned char *) plaintext
 	);
 
+#if ESP_IDF_VERSION_MAJOR >= 6
+	if(ret == PSA_ERROR_INVALID_SIGNATURE) {
+#else
 	if(ret == MBEDTLS_ERR_GCM_AUTH_FAILED) {
+#endif
 		printf("rx AUTH FAILED - skipping\n");
 		free(plaintext);
 		return;
@@ -433,7 +449,11 @@ void npp_fill_tx(unsigned char *buf) {
 		}
 
 	// Do the crypto now.
+#if ESP_IDF_VERSION_MAJOR >= 6
+	abort_if(esp_aes_gcm_starts(&npp_state->ctx, ESP_AES_ENCRYPT, (unsigned char*) &npp_state->iv, sizeof(iv_t)));
+#else
 	abort_if(esp_aes_gcm_starts(&npp_state->ctx, MBEDTLS_GCM_ENCRYPT, (unsigned char*) &npp_state->iv, sizeof(iv_t)));
+#endif
 	size_t output_length_1;
 	abort_if(esp_aes_gcm_update(&npp_state->ctx, plaintext, length, enc_blob->data, length, &output_length_1));
 	// Explicitly initialize to 0: esp_aes_gcm_finish has a bug and doesn't write output_length unless mbedtls fallback is used.

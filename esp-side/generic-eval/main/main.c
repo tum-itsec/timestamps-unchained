@@ -12,6 +12,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_event.h"
+#include "esp_idf_version.h"
 #include "nvs_flash.h"
 #include "esp_netif.h"
 #include "esp_wifi_types.h"
@@ -207,9 +208,11 @@ void handle_rx_event(uint64_t rx_ts, wifi_promiscuous_pkt_t *pkt)
 
 void handle_tx_event(uint64_t tx_ts, uint8_t *payload, uint16_t payload_len)
 {
+#if CONFIG_IDF_TARGET_ESP32C3
 	// payload_len seems to always be miscounting by 20 bytes
 	//TODO why!?
 	payload_len += 20;
+#endif
 	handle_txrx_event(payload, payload_len, true, burst_id_own, tx_ts);
 }
 
@@ -231,7 +234,11 @@ void event_handler(void *arg, esp_event_base_t event_base, int32_t event_id, voi
 		}
 		msg("{\"type\": \"ftmreport\", \"rtt\": %lu, \"dist\": %lu}",
 			ftm_event->rtt_est, ftm_event->dist_est);
+#if ESP_IDF_VERSION_MAJOR >= 6
+		esp_wifi_ftm_get_report(NULL, 0);
+#else
 		free(ftm_event->ftm_report_data);
+#endif
 	default:
 		break;
 	};
@@ -607,7 +614,7 @@ void app_main(void)
 				msg("{\"type\": \"error\", \"message\": \"invalid bandwidth: %u\"}", bandwidth);
 				continue;
 			}
-			wifi_bandwidth = bandwidth == 20 ? WIFI_BW_HT20 : WIFI_BW_HT40;
+			wifi_bandwidth = bandwidth == 20 ? WIFI_BW20 : WIFI_BW40;
 			msg("{\"type\": \"done\"}");
 		}
 		else if(!strcmp(linebuf, START_WIFI_COMMAND))
